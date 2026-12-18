@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import type { Conversation, GenerationOptions, PublicSettings, SettingsPatch } from "../shared/types.js";
-import { DATA_DIR, envModelsDir } from "./config.js";
+import { DATA_DIR, envHost, envModelsDir } from "./config.js";
 import { getSetting, setSetting } from "./db.js";
 
 export const DEFAULT_SYSTEM_PROMPT =
@@ -122,6 +122,7 @@ export function publicSettings(): PublicSettings {
     defaultContextSize: s.defaultContextSize,
     apiPort: s.apiPort,
     effectivePort,
+    bindHost: envHost() ?? "0.0.0.0",
     apiAuthEnabled: s.apiAuthEnabled,
     apiKey: s.apiKey,
     hasHfToken: Boolean(s.hfToken),

@@ -46,7 +46,7 @@ npm start
 # open http://localhost:3000
 ```
 
-`npm start` serves the built UI and the API on port 3000 (or `LIGHTLLM_PORT` / `PORT`). Data (SQLite DB, models and partial downloads) is stored in `./data` by default; override with `LIGHTLLM_DATA_DIR`. Model storage can also be changed in Settings or pinned with `LIGHTLLM_MODELS_DIR`.
+`npm start` serves the built UI and the API on port 3000 (or `LIGHTLLM_PORT` / `PORT`). Data (SQLite DB, models and partial downloads) is stored in `./data` by default; override with `LIGHTLLM_DATA_DIR`. Model storage can also be changed in Settings or pinned with `LIGHTLLM_MODELS_DIR`. The server listens on all interfaces (`0.0.0.0`) by default; set `LIGHTLLM_HOST=127.0.0.1` to accept local connections only (for example behind a reverse proxy).
 
 Development mode (server with reload + Vite dev server):
 
@@ -91,7 +91,8 @@ What the installer does:
    - Install directory: `/opt/lightllm`
    - Data directory: `/var/lib/lightllm` (database, chats, downloaded models)
    - Port: `3000`
-6. Waits until `http://127.0.0.1:3000/api/health` answers.
+   - Bind address: `127.0.0.1` (the service is only reachable on the server itself, for a reverse proxy)
+6. Waits until the health endpoint answers.
 
 Options (use `bash -s -- <options>` when piping the script):
 
@@ -107,6 +108,7 @@ bash install.sh --no-service --port 3000
 | Option | Meaning |
 |---|---|
 | `--port <port>` | Port for the web UI and API (default `3000`) |
+| `--host <address>` | Bind address (default `127.0.0.1` for the systemd service, `0.0.0.0` for `--no-service`; env `LIGHTLLM_HOST`). Use `127.0.0.1` behind a reverse proxy; use `0.0.0.0` only for direct access on a trusted network |
 | `--dir <path>` | Install directory (default `/opt/lightllm`; `~/lightllm` for non-root `--no-service`) |
 | `--data-dir <path>` | Data directory for database and models (default `/var/lib/lightllm`; `~/lightllm-data` for non-root `--no-service`) |
 | `--branch <name>` | Git branch to install (default `main`) |
@@ -115,7 +117,7 @@ bash install.sh --no-service --port 3000
 | `--allow-unsupported` | Try on other Ubuntu versions or Linux distributions |
 | `-h`, `--help` | Show all options |
 
-After installing, open `http://<your-server-ip>:3000/` in a browser (on a private network; if a firewall is active, allow the port with `sudo ufw allow 3000/tcp` or your chosen port). **On a public server, do not open port 3000 to the internet** — follow [Run Light LLM safely on a public server](#run-light-llm-safely-on-a-public-server) below.
+With the default systemd install, Light LLM listens only on `127.0.0.1:3000`. For a quick check from your own computer, open an SSH tunnel (`ssh -L 3000:127.0.0.1:3000 user@your-server`) and visit `http://127.0.0.1:3000/`. For public access, follow [Run Light LLM safely on a public server](#run-light-llm-safely-on-a-public-server) below. For direct access on a trusted LAN only, re-run the installer with `--host 0.0.0.0` and allow the port in the firewall (`sudo ufw allow 3000/tcp`). **Never open port 3000 on a public server.**
 
 Service management on a systemd server:
 
@@ -142,7 +144,7 @@ Notes:
 
 - The script can be piped from GitHub because it clones the repository when it is not already inside a checkout. To install from a local folder (for example a modified fork), run `sudo bash install.sh` from the project folder.
 - `npm ci` needs network access (npm registry) and node-llama-cpp downloads prebuilt llama.cpp binaries for Linux x64/arm64.
-- The service listens on all interfaces (`0.0.0.0`). The web UI has no built-in login; on a public server, put an HTTPS reverse proxy with a login in front (see the next section) and enable **Require API key** in Settings → Local API.
+- The systemd service binds to `127.0.0.1` by default. `--no-service` and `npm start` bind to `0.0.0.0` unless you pass `--host` or set `LIGHTLLM_HOST`. The web UI has no built-in login; on a public server, keep the loopback bind, put an HTTPS reverse proxy with a login in front (see the next section), and enable **Require API key** in Settings → Local API.
 
 ### Run Light LLM safely on a public server
 
@@ -160,7 +162,7 @@ sudo ufw enable
 sudo ufw status verbose
 ```
 
-Do not run `ufw allow 3000/tcp`. The proxy talks to Light LLM on `127.0.0.1:3000` inside the server. Port 80 is used for the certificate setup and redirects.
+The systemd installer binds Light LLM to `127.0.0.1` by default, so port 3000 is not reachable on the public interface. Re-run the installer to update an older service that still listens on `0.0.0.0`. Do not run `ufw allow 3000/tcp`: the proxy talks to Light LLM on `127.0.0.1:3000` inside the server. Port 80 is used for the certificate setup and redirects.
 
 **2. Reverse proxy with HTTPS.** Choose Caddy or nginx.
 
@@ -323,7 +325,8 @@ All plans used 4096 context, Q8_0 KV cache, RAM mode and 2 threads. Numbers vary
 - Benchmark runner from both the UI and `npm run benchmark`, with real results saved to history.
 - OpenAI-compatible endpoints with curl: models list, chat completions, streaming SSE, embeddings (576-dim for SmolLM2, 1536-dim for Qwen2.5 1.5B; unit-length vectors with norm 1), and API-key auth (401 without/with wrong key, 200 with the key).
 - API-key regenerate (endpoint) and settings save / dirty-state handling in the UI.
-- `install.sh` on Ubuntu 24.04 x64 (container, no systemd): fresh install that downloaded and checked Node.js v24.24.0, ran `npm ci` and the build, started the background process and passed the health check; imported and ran Qwen2.5 0.5B through the installed server; re-run update that stopped the old process and kept data; install from a separate script copy that cloned the GitHub repository.
+- `install.sh` on Ubuntu 24.04 x64 (container, no systemd): fresh install that downloaded and checked Node.js v24.24.0, ran `npm ci` and the build, started the background process and passed the health check; imported and ran Qwen2.5 0.5B through the installed server; re-run update that stopped the old process and kept data; install from a separate script copy that cloned the GitHub repository; `--no-service --host 127.0.0.1` bound the server to loopback only.
+- `LIGHTLLM_HOST=127.0.0.1`: the server bound only to `127.0.0.1` (checked with `ss`), answered on `127.0.0.1`, and `/api/settings` reported `bindHost: "127.0.0.1"`.
 
 **Not tested or not available here:**
 

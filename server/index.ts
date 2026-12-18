@@ -22,7 +22,7 @@ import type {
   SettingsPatch,
 } from "../shared/types.js";
 import { CATALOG, findVariant, modelSpecFromCatalogVariant, specFromInstalled } from "./catalog.js";
-import { DATA_DIR, DB_PATH, PACKAGE_VERSION, envModelsDir, envPort } from "./config.js";
+import { DATA_DIR, DB_PATH, PACKAGE_VERSION, envHost, envModelsDir, envPort } from "./config.js";
 import {
   addMessage,
   closeDb,
@@ -1195,11 +1195,24 @@ async function main(): Promise<void> {
   }
   setBackendInfo(engine.getBackend());
 
-  const server = app.listen(runtimePort, "0.0.0.0", () => {
-    console.log(`Light LLM ${PACKAGE_VERSION} is running at http://localhost:${runtimePort}`);
+  const bindHost = envHost() ?? "0.0.0.0";
+  // Express 5 calls this callback with an error if the bind fails; the error handler below reports it.
+  const server = app.listen(runtimePort, bindHost, (err?: Error) => {
+    if (err) return;
+    const urlHost = bindHost === "0.0.0.0" || bindHost === "::"
+      ? "localhost"
+      : bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
+    console.log(`Light LLM ${PACKAGE_VERSION} is running at http://${urlHost}:${runtimePort}`);
+    console.log(`Bind address: ${bindHost}:${runtimePort}${bindHost === "0.0.0.0" || bindHost === "::" ? " (all interfaces)" : ""}`);
     console.log(`Data folder: ${DATA_DIR}`);
     console.log(`Models folder: ${modelsDir()}`);
     console.log(`Inference backend: ${engine.getBackend().label}`);
+  });
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "EADDRINUSE") console.error(`[light-llm] Port ${runtimePort} is already in use. Stop the other process or choose another port with LIGHTLLM_PORT.`);
+    else if (err.code === "EADDRNOTAVAIL" || err.code === "ENOTFOUND") console.error(`[light-llm] Cannot bind to '${bindHost}'. Check LIGHTLLM_HOST (for example 127.0.0.1 or 0.0.0.0).`);
+    else console.error("[light-llm] Server failed to start:", err);
+    process.exit(1);
   });
   server.requestTimeout = 0;
   server.headersTimeout = 120_000;

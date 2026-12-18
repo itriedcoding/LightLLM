@@ -21,6 +21,9 @@ export function ApiPage() {
   const [lang, setLang] = useState<Lang>("curl");
 
   const port = settings?.effectivePort ?? 3000;
+  const bindHost = settings?.bindHost ?? "0.0.0.0";
+  const localOnlyBind = bindHost === "127.0.0.1" || bindHost === "localhost" || bindHost === "::1";
+  const listensAll = bindHost === "0.0.0.0" || bindHost === "::";
   const localBase = `http://localhost:${port}/v1`;
   const remoteOrigin = typeof window !== "undefined" ? window.location.origin : "";
   const isLocalPage = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(remoteOrigin);
@@ -152,6 +155,7 @@ console.log(data.usage);`;
           <div className="api-card-label">Server</div>
           <div className="api-server-rows">
             <div><span>Port</span><strong>{port}</strong></div>
+            <div><span>Bind address</span><strong>{listensAll ? `${bindHost} (all interfaces)` : localOnlyBind ? `${bindHost} (local only)` : bindHost}</strong></div>
             <div><span>Installed models</span><strong>{usable.length}</strong></div>
             <div><span>Default model</span><strong className="api-server-model">{usable[0]?.name ?? "None installed"}</strong></div>
           </div>
@@ -162,7 +166,15 @@ console.log(data.usage);`;
       <div className="api-notice">
         <ShieldCheck size={16} />
         <p>
-          <strong>Network note:</strong> the Light LLM server listens on all network interfaces, so other devices that can reach port {port} can open the app and call the API. With authentication off, anyone who can reach that port can use your models. Turn on <em>Require API key</em> in Settings on shared or public networks. This API does not use TLS; put it behind a reverse proxy if you need HTTPS.
+          {localOnlyBind ? (
+            <>
+              <strong>Network note:</strong> the Light LLM server listens only on {bindHost}:{port} on this machine. Other devices cannot connect to that port directly. Use an SSH tunnel or put an HTTPS reverse proxy with a login in front. Change the bind address with <code>LIGHTLLM_HOST</code> if you need direct access.
+            </>
+          ) : (
+            <>
+              <strong>Network note:</strong> {listensAll ? "the Light LLM server listens on all network interfaces" : `the Light LLM server listens on ${bindHost}:${port}`}, so other devices that can reach {listensAll ? `port ${port}` : `${bindHost}:${port}`} can open the app and call the API. With authentication off, anyone who can reach that address can use your models. Turn on <em>Require API key</em> in Settings on shared or public networks. This API does not use TLS; put it behind a reverse proxy if you need HTTPS.
+            </>
+          )}
         </p>
       </div>
 

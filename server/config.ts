@@ -11,6 +11,12 @@ export function envModelsDir(): string | null {
   return v ? path.resolve(v) : null;
 }
 
+/** Optional bind address. Defaults to all interfaces (0.0.0.0); use 127.0.0.1 behind a reverse proxy. */
+export function envHost(): string | null {
+  const v = process.env.LIGHTLLM_HOST?.trim();
+  return v ? v : null;
+}
+
 /** Optional hard override for the listening port. */
 export function envPort(): number | null {
   const raw = process.env.LIGHTLLM_PORT ?? process.env.PORT;

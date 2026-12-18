@@ -17,6 +17,7 @@ set -Eeuo pipefail
 REPO_URL="${LIGHTLLM_REPO_URL:-https://github.com/itriedcoding/LightLLM.git}"
 BRANCH="${LIGHTLLM_BRANCH:-main}"
 PORT="${LIGHTLLM_PORT:-3000}"
+HOST="${LIGHTLLM_HOST:-}"
 INSTALL_DIR="${LIGHTLLM_INSTALL_DIR:-}"
 DATA_DIR="${LIGHTLLM_DATA_DIR:-}"
 NO_SERVICE=0
@@ -50,6 +51,8 @@ Usage:
 
 Options:
   --port <port>       Port for the web UI and API (default: 3000, env LIGHTLLM_PORT)
+  --host <address>    Bind address (default: 127.0.0.1 for the systemd service, so Light LLM is only
+                      reachable through a reverse proxy; 0.0.0.0 for --no-service; env LIGHTLLM_HOST)
   --dir <path>        Install directory (default: /opt/lightllm; ~/lightllm with --no-service as non-root)
   --data-dir <path>   Data directory for the database, chats and models
                       (default: /var/lib/lightllm; ~/lightllm-data with --no-service as non-root)
@@ -67,8 +70,9 @@ What it does:
   3. Uses a working Node.js (with built-in node:sqlite) or downloads official Node.js 24 LTS
      (with SHA-256 verification) into <install-dir>/.node.
   4. Copies the project, runs `npm ci` and `npm run build`.
-  5. Installs and starts a systemd service (or a background process with --no-service).
-  6. Waits until http://127.0.0.1:<port>/api/health responds.
+  5. Installs and starts a systemd service bound to 127.0.0.1 by default (or a background process
+     with --no-service).
+  6. Waits until the health endpoint responds.
 
 Re-run the same command to update or repair an existing installation. Data is kept in --data-dir.
 EOF
@@ -78,6 +82,8 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --port) [ "$#" -ge 2 ] || die "--port needs a value"; PORT="$2"; shift 2 ;;
     --port=*) PORT="${1#*=}"; shift ;;
+    --host) [ "$#" -ge 2 ] || die "--host needs a value"; HOST="$2"; shift 2 ;;
+    --host=*) HOST="${1#*=}"; shift ;;
     --dir) [ "$#" -ge 2 ] || die "--dir needs a value"; INSTALL_DIR="$2"; shift 2 ;;
     --dir=*) INSTALL_DIR="${1#*=}"; shift ;;
     --data-dir) [ "$#" -ge 2 ] || die "--data-dir needs a value"; DATA_DIR="$2"; shift 2 ;;
@@ -181,6 +187,16 @@ if [ "$NO_SERVICE" -eq 0 ]; then
   esac
 fi
 
+if [ -z "$HOST" ]; then
+  if [ "$NO_SERVICE" -eq 0 ]; then HOST="127.0.0.1"; else HOST="0.0.0.0"; fi
+fi
+case "$HOST" in
+  ''|*[[:space:]]*) die "Bind address must not be empty or contain spaces (use for example 127.0.0.1 or 0.0.0.0)." ;;
+esac
+if ! printf '%s' "$HOST" | grep -Eq '^[A-Za-z0-9._:%-]+$'; then
+  die "Invalid bind address '$HOST'. Use for example 127.0.0.1, 0.0.0.0 or ::1."
+fi
+
 if [ "$NO_SERVICE" -eq 0 ]; then
   MODE_LABEL="systemd service ($SERVICE_NAME)"
 else
@@ -189,6 +205,7 @@ fi
 log "Install directory: $INSTALL_DIR"
 log "Data directory:    $DATA_DIR"
 log "Port:              $PORT"
+log "Bind address:      $HOST"
 log "Run mode:          $MODE_LABEL"
 
 # ---------------------------------------------------------------------------
@@ -372,10 +389,22 @@ fi
 LOG_FILE="$DATA_DIR/lightllm.log"
 PID_FILE="$DATA_DIR/lightllm.pid"
 
+# Probe the address the server is actually bound to (loopback for wildcard binds).
+HEALTH_HOST="$HOST"
+case "$HOST" in
+  0.0.0.0) HEALTH_HOST="127.0.0.1" ;;
+  ::) HEALTH_HOST="::1" ;;
+esac
+case "$HEALTH_HOST" in
+  *:*) HEALTH_AUTHORITY="[$HEALTH_HOST]" ;;
+  *) HEALTH_AUTHORITY="$HEALTH_HOST" ;;
+esac
+HEALTH_URL="http://$HEALTH_AUTHORITY:$PORT/api/health"
+
 wait_for_health() {
   local body attempt
   for attempt in $(seq 1 60); do
-    body="$(curl -fsS -m 3 "http://127.0.0.1:$PORT/api/health" 2>/dev/null || true)"
+    body="$(curl -fsS -m 3 "$HEALTH_URL" 2>/dev/null || true)"
     case "$body" in
       *'"name":"Light LLM"'*) return 0 ;;
     esac
@@ -429,6 +458,7 @@ Group=$SERVICE_USER
 WorkingDirectory=$INSTALL_DIR
 Environment=LIGHTLLM_DATA_DIR=$DATA_DIR
 Environment=LIGHTLLM_PORT=$PORT
+Environment=LIGHTLLM_HOST=$HOST
 Environment=NODE_ENV=production
 ExecStart=$NODE_BIN $INSTALL_DIR/dist/server/index.js
 Restart=on-failure
@@ -468,7 +498,7 @@ else
   : > "$LOG_FILE"
   (
     cd "$INSTALL_DIR"
-    nohup env LIGHTLLM_DATA_DIR="$DATA_DIR" LIGHTLLM_PORT="$PORT" NODE_ENV=production \
+    nohup env LIGHTLLM_DATA_DIR="$DATA_DIR" LIGHTLLM_PORT="$PORT" LIGHTLLM_HOST="$HOST" NODE_ENV=production \
       "$NODE_BIN" dist/server/index.js >> "$LOG_FILE" 2>&1 &
     echo $! > "$PID_FILE"
   )
@@ -483,13 +513,21 @@ fi
 # ---------------------------------------------------------------------------
 # 8. Summary
 # ---------------------------------------------------------------------------
-log "Installation finished. Health check passed on port $PORT."
+log "Installation finished. Health check passed on $HOST:$PORT."
 echo
 echo "  Light LLM is running."
 echo
-echo "  Web UI (this server):  http://127.0.0.1:$PORT/"
-echo "  Web UI (from outside): http://<your-server-ip>:$PORT/"
-echo "  OpenAI-compatible API: http://<your-server-ip>:$PORT/v1"
+echo "  Bind address:          $HOST:$PORT"
+echo "  Web UI (this server):  http://$HEALTH_AUTHORITY:$PORT/"
+IS_LOOPBACK=0
+case "$HOST" in 127.0.0.1|localhost|::1) IS_LOOPBACK=1 ;; esac
+if [ "$IS_LOOPBACK" -eq 1 ]; then
+  echo "  Outside access:        only through a reverse proxy (or an SSH tunnel); port $PORT is not on the public interface"
+  echo "  OpenAI-compatible API: https://<your-domain>/v1 through the proxy, or http://$HEALTH_AUTHORITY:$PORT/v1 on this server"
+else
+  echo "  Web UI (from outside): http://<your-server-ip>:$PORT/"
+  echo "  OpenAI-compatible API: http://<your-server-ip>:$PORT/v1"
+fi
 echo "  Install directory:     $INSTALL_DIR"
 echo "  Data directory:        $DATA_DIR  (database, chats, models)"
 echo
@@ -506,10 +544,14 @@ else
 fi
 echo
 echo "  Re-run this installer with the same options to update or repair the installation."
-echo "  On a trusted local network, open the port with: sudo ufw allow $PORT/tcp"
-echo "  On a public server, do NOT open port $PORT to the internet. Put an HTTPS reverse proxy"
-echo "  with UI login in front instead; see 'Run Light LLM safely on a public server' in README.md."
+if [ "$IS_LOOPBACK" -eq 1 ]; then
+  echo "  Light LLM listens on $HOST:$PORT only. Put an HTTPS reverse proxy with UI login in front;"
+  echo "  see 'Run Light LLM safely on a public server' in README.md."
+else
+  echo "  On a trusted local network, open the port with: sudo ufw allow $PORT/tcp"
+  echo "  On a public server, do NOT open port $PORT to the internet. Put an HTTPS reverse proxy"
+  echo "  with UI login in front instead; see 'Run Light LLM safely on a public server' in README.md."
+fi
 echo "  Then open the Web UI in your browser to run the first-launch setup."
 echo "  Models are stored in $DATA_DIR/models; make sure that disk has enough free space."
-echo "  The UI and API have no password by default. On a public server, enable 'Require API key'"
-echo "  in Settings, or restrict access to port $PORT with your firewall."
+echo "  The UI has no built-in password. Enable 'Require API key' in Settings for /v1 on shared networks."

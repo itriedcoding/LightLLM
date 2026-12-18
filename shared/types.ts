@@ -501,6 +501,8 @@ export interface PublicSettings {
   defaultContextSize: ContextSetting;
   apiPort: number;
   effectivePort: number;
+  /** Address the server actually listens on (LIGHTLLM_HOST or 0.0.0.0). */
+  bindHost: string;
   apiAuthEnabled: boolean;
   apiKey: string;
   hasHfToken: boolean;
