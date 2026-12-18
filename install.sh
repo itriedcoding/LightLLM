@@ -506,7 +506,9 @@ else
 fi
 echo
 echo "  Re-run this installer with the same options to update or repair the installation."
-echo "  If your firewall is enabled, open the port: sudo ufw allow $PORT/tcp"
+echo "  On a trusted local network, open the port with: sudo ufw allow $PORT/tcp"
+echo "  On a public server, do NOT open port $PORT to the internet. Put an HTTPS reverse proxy"
+echo "  with UI login in front instead; see 'Run Light LLM safely on a public server' in README.md."
 echo "  Then open the Web UI in your browser to run the first-launch setup."
 echo "  Models are stored in $DATA_DIR/models; make sure that disk has enough free space."
 echo "  The UI and API have no password by default. On a public server, enable 'Require API key'"

@@ -115,7 +115,7 @@ bash install.sh --no-service --port 3000
 | `--allow-unsupported` | Try on other Ubuntu versions or Linux distributions |
 | `-h`, `--help` | Show all options |
 
-After installing, open `http://<your-server-ip>:3000/` in a browser. If a firewall is active, allow the port: `sudo ufw allow 3000/tcp` (or your chosen port).
+After installing, open `http://<your-server-ip>:3000/` in a browser (on a private network; if a firewall is active, allow the port with `sudo ufw allow 3000/tcp` or your chosen port). **On a public server, do not open port 3000 to the internet** — follow [Run Light LLM safely on a public server](#run-light-llm-safely-on-a-public-server) below.
 
 Service management on a systemd server:
 
@@ -142,7 +142,129 @@ Notes:
 
 - The script can be piped from GitHub because it clones the repository when it is not already inside a checkout. To install from a local folder (for example a modified fork), run `sudo bash install.sh` from the project folder.
 - `npm ci` needs network access (npm registry) and node-llama-cpp downloads prebuilt llama.cpp binaries for Linux x64/arm64.
-- The service listens on all interfaces (`0.0.0.0`). The app has no password by default; enable **Require API key** in Settings → Local API, or restrict the port with your firewall.
+- The service listens on all interfaces (`0.0.0.0`). The web UI has no built-in login; on a public server, put an HTTPS reverse proxy with a login in front (see the next section) and enable **Require API key** in Settings → Local API.
+
+### Run Light LLM safely on a public server
+
+Light LLM has no built-in login for the web UI, and its `/api/*` management endpoints do not use the API key. On a public server, do not open port 3000 to the internet. Put an HTTPS reverse proxy in front, protect the UI, and keep the app port closed in the firewall.
+
+**1. DNS and firewall.** Point a DNS record such as `llm.example.com` to the server IP. Allow only SSH, HTTP and HTTPS, and close everything else in your VPS provider's firewall or security group too:
+
+```bash
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw enable
+sudo ufw status verbose
+```
+
+Do not run `ufw allow 3000/tcp`. The proxy talks to Light LLM on `127.0.0.1:3000` inside the server. Port 80 is used for the certificate setup and redirects.
+
+**2. Reverse proxy with HTTPS.** Choose Caddy or nginx.
+
+Caddy (automatic HTTPS):
+
+```bash
+sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https curl
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+sudo apt update && sudo apt install -y caddy
+caddy hash-password   # enter a password for the UI, copy the hash it prints
+```
+
+Put this in `/etc/caddy/Caddyfile` (replace the domain and the hash):
+
+```
+llm.example.com {
+    @ui not path /v1/*
+    basic_auth @ui {
+        admin $2a$14$REPLACE_WITH_THE_HASH_FROM_CADDY
+    }
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+```bash
+sudo systemctl reload caddy
+```
+
+The UI and `/api/*` then ask for the `admin` password. `/v1/*` skips that password and uses the Light LLM API key instead, so API clients send only `Authorization: Bearer <key>`.
+
+nginx + Certbot:
+
+```bash
+sudo apt update && sudo apt install -y nginx certbot python3-certbot-nginx apache2-utils
+sudo htpasswd -c /etc/nginx/.htpasswd admin   # enter a password for the UI
+```
+
+`/etc/nginx/sites-available/lightllm` (replace the domain):
+
+```nginx
+server {
+    listen 80;
+    server_name llm.example.com;
+
+    location /v1/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location / {
+        auth_basic "Light LLM";
+        auth_basic_user_file /etc/nginx/.htpasswd;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+```
+
+```bash
+sudo ln -s /etc/nginx/sites-available/lightllm /etc/nginx/sites-enabled/lightllm
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d llm.example.com
+```
+
+`proxy_buffering off` keeps streamed answers flowing token by token. Certbot adds the certificate and the HTTPS redirect.
+
+**3. Turn on the API key.** Open `https://llm.example.com`, go to **Settings → Local API**, enable **Require API key**, and copy the key. Clients send it on every `/v1/*` request:
+
+```bash
+curl https://llm.example.com/v1/models -H "Authorization: Bearer ll_..."
+```
+
+`x-api-key: ll_...` also works. A missing or wrong key gets HTTP `401`. Regenerating the key invalidates the old one. Use HTTPS only: do not send the key over plain HTTP.
+
+**4. Back up chats, settings and models.** Everything is in the data directory (`/var/lib/lightllm` for the systemd install, `~/lightllm-data` for `--no-service`). `lightllm.db` holds conversations, settings, the API key, installed-model records and benchmarks; `models/` holds downloaded GGUF files. Stop the service first so the database copy is clean:
+
+```bash
+# Full backup: database + models (can be large)
+sudo systemctl stop lightllm
+sudo tar -C /var/lib -czf /root/lightllm-$(date +%F).tar.gz lightllm
+sudo systemctl start lightllm
+
+# Database only (small: chats, settings, API key; models must be re-downloaded or copied separately)
+sudo systemctl stop lightllm
+sudo cp -a /var/lib/lightllm/lightllm.db /root/lightllm-$(date +%F).db
+sudo systemctl start lightllm
+```
+
+Copy the backup off the server (`scp` or `rsync`), keep more than one copy, and protect it: the database contains your API key. To restore, stop the service, unpack or copy the files back into the data directory, run `sudo chown -R lightllm: /var/lib/lightllm`, and start the service. Imported models that are referenced in place are not in the data directory; back up those files where they live.
 
 ## First launch
 
