@@ -97,6 +97,8 @@ More detail: [docs/OPTIMIZATION.md](docs/OPTIMIZATION.md).
 
 ## Reproducible benchmark (measured on the test machine)
 
+![Light LLM CPU benchmark: tokens per second and time to first token](shots/benchmark-cpu.png)
+
 Test machine: container with AMD Ryzen 7 3800X (2 cores / 2 threads available), 3.8 GiB RAM, no GPU, SSD. Prompt: "Explain in three sentences why memory-mapped model weights help run large models on small machines." Max 64 new tokens, temperature 0. Command: `npm run benchmark -- --max-tokens 64`.
 
 | Model | Quant | tok/s | TTFT | Load | Output tokens | Total |
@@ -106,7 +108,7 @@ Test machine: container with AMD Ryzen 7 3800X (2 cores / 2 threads available), 
 | Qwen2.5 3B Instruct | Q4_K_M | 9.72 | 2796 ms | 4.76 s | 64 | 9.34 s |
 | SmolLM2 135M Instruct | Q4_K_M | 127.04 | 133 ms | 0.96 s | 55 | 0.57 s |
 
-All plans used 4096 context, Q8_0 KV cache, RAM mode and 2 threads. Numbers vary with host load. Speculative decoding with Qwen2.5 0.5B as draft was slower in this environment (1.5B: 9.04 vs 19.61 tok/s; 3B: 0.49 vs 9.72 tok/s), so it is off by default. Full output, method and caveats: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+All plans used 4096 context, Q8_0 KV cache, RAM mode and 2 threads. Numbers vary with host load. Speculative decoding with Qwen2.5 0.5B as draft was slower in this environment (1.5B: 9.04 vs 19.61 tok/s; 3B: 0.49 vs 9.72 tok/s), so it is off by default. Full output, method and caveats: [docs/BENCHMARKS.md](docs/BENCHMARKS.md). The chart is generated from the saved run in [`docs/benchmark-cpu.json`](docs/benchmark-cpu.json) with `python3 scripts/benchmark_graph.py` (needs `matplotlib`).
 
 ## Tested vs. untested
 

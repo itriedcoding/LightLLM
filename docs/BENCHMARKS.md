@@ -2,6 +2,10 @@
 
 Everything in this file was measured on the build machine during development. Figures are not copied from other hardware or invented. Expect different results on your machine.
 
+![Light LLM CPU benchmark: tokens per second and time to first token](../shots/benchmark-cpu.png)
+
+The picture is rendered from the real saved benchmark record in [`benchmark-cpu.json`](benchmark-cpu.json). Regenerate it with `python3 scripts/benchmark_graph.py` (requires `matplotlib`).
+
 ## Test machine
 
 - **CPU:** AMD Ryzen 7 3800X 8-Core Processor, container limit **2 cores / 2 physical cores / 2 threads**
@@ -87,3 +91,14 @@ npm run benchmark -- --json   # raw saved record
 ```
 
 The script prints the detected hardware alongside the results so the numbers carry their context. Every run is saved to the in-app benchmark history.
+
+## Regenerate the benchmark graph
+
+The committed picture uses saved record `777761f9-6dc8-424e-b964-85a00c6392a2` from the no-draft run above, stored with its hardware details in [`benchmark-cpu.json`](benchmark-cpu.json).
+
+```bash
+python3 -m pip install matplotlib   # if it is not installed
+python3 scripts/benchmark_graph.py  # writes shots/benchmark-cpu.png
+```
+
+To chart a new run on your machine, save its record (for example `npm run benchmark -- --json > my-run.json`) and adapt the small wrapper in `benchmark-cpu.json`, then run `python3 scripts/benchmark_graph.py my-run.json shots/my-benchmark.png`.
