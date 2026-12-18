@@ -37,7 +37,7 @@ More screenshots are in [`shots/`](shots).
 
 ## Quick start
 
-Requirements: **Node.js 22.5 or newer** (uses the built-in `node:sqlite`) and npm. Linux, macOS and Windows are supported by the stack; this build was developed and tested on Linux x64.
+Requirements: **Node.js 24 LTS** recommended (the app uses the built-in `node:sqlite` module without flags) and npm. Linux, macOS and Windows are supported by the stack; this build was developed and tested on Linux x64. On an Ubuntu server you can skip this and use the [one-command installer](#install-on-an-ubuntu-vps--server) below.
 
 ```bash
 npm install
@@ -64,6 +64,85 @@ Other scripts:
 | `npm run build` | Build web UI (`dist/client`) and server bundle (`dist/server/index.js`) |
 
 > `node-llama-cpp` ships prebuilt llama.cpp binaries and may download the matching release for your platform on first install/use, so the first install needs network access.
+
+### Install on an Ubuntu VPS / server
+
+The installer supports **Ubuntu 22.04, 24.04 and 26.04** on x86_64 and arm64. On a fresh server as root (or with sudo):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/itriedcoding/LightLLM/main/install.sh | sudo bash
+```
+
+Or from a clone:
+
+```bash
+git clone https://github.com/itriedcoding/LightLLM.git
+cd LightLLM
+sudo bash install.sh
+```
+
+What the installer does:
+
+1. Checks Ubuntu version, CPU architecture and port.
+2. Installs missing base tools (`git`, `curl`, `tar`, `xz-utils`, `ca-certificates`) with `apt` when needed.
+3. Uses an existing working Node.js, or downloads official **Node.js 24 LTS** (SHA-256 verified from nodejs.org) into `/opt/lightllm/.node`. No NodeSource repository or system Node upgrade is needed.
+4. Copies the project, runs `npm ci` and `npm run build`.
+5. Creates the system user `lightllm`, installs a systemd service named `lightllm`, and starts it.
+   - Install directory: `/opt/lightllm`
+   - Data directory: `/var/lib/lightllm` (database, chats, downloaded models)
+   - Port: `3000`
+6. Waits until `http://127.0.0.1:3000/api/health` answers.
+
+Options (use `bash -s -- <options>` when piping the script):
+
+```bash
+# Use another port and put models on a larger disk
+curl -fsSL https://raw.githubusercontent.com/itriedcoding/LightLLM/main/install.sh | sudo bash -s -- --port 8080 --data-dir /mnt/models/lightllm
+
+# User install without root or systemd (for containers, or when you have no sudo):
+# installs to ~/lightllm, keeps data in ~/lightllm-data, starts a background process
+bash install.sh --no-service --port 3000
+```
+
+| Option | Meaning |
+|---|---|
+| `--port <port>` | Port for the web UI and API (default `3000`) |
+| `--dir <path>` | Install directory (default `/opt/lightllm`; `~/lightllm` for non-root `--no-service`) |
+| `--data-dir <path>` | Data directory for database and models (default `/var/lib/lightllm`; `~/lightllm-data` for non-root `--no-service`) |
+| `--branch <name>` | Git branch to install (default `main`) |
+| `--repo <url>` | Git repository to clone |
+| `--no-service` | Run as a background process instead of a systemd service |
+| `--allow-unsupported` | Try on other Ubuntu versions or Linux distributions |
+| `-h`, `--help` | Show all options |
+
+After installing, open `http://<your-server-ip>:3000/` in a browser. If a firewall is active, allow the port: `sudo ufw allow 3000/tcp` (or your chosen port).
+
+Service management on a systemd server:
+
+```bash
+sudo systemctl status lightllm
+sudo systemctl restart lightllm
+sudo journalctl -u lightllm -f
+# update or repair: run the same install command again (data and models are kept)
+```
+
+With `--no-service`, the PID and log files are in the data directory (`lightllm.pid`, `lightllm.log`).
+
+Remove the systemd service (keep or delete `/var/lib/lightllm` yourself):
+
+```bash
+sudo systemctl disable --now lightllm
+sudo rm /etc/systemd/system/lightllm.service
+sudo systemctl daemon-reload
+sudo rm -rf /opt/lightllm
+sudo userdel lightllm   # optional
+```
+
+Notes:
+
+- The script can be piped from GitHub because it clones the repository when it is not already inside a checkout. To install from a local folder (for example a modified fork), run `sudo bash install.sh` from the project folder.
+- `npm ci` needs network access (npm registry) and node-llama-cpp downloads prebuilt llama.cpp binaries for Linux x64/arm64.
+- The service listens on all interfaces (`0.0.0.0`). The app has no password by default; enable **Require API key** in Settings → Local API, or restrict the port with your firewall.
 
 ## First launch
 
@@ -122,9 +201,11 @@ All plans used 4096 context, Q8_0 KV cache, RAM mode and 2 threads. Numbers vary
 - Benchmark runner from both the UI and `npm run benchmark`, with real results saved to history.
 - OpenAI-compatible endpoints with curl: models list, chat completions, streaming SSE, embeddings (576-dim for SmolLM2, 1536-dim for Qwen2.5 1.5B; unit-length vectors with norm 1), and API-key auth (401 without/with wrong key, 200 with the key).
 - API-key regenerate (endpoint) and settings save / dirty-state handling in the UI.
+- `install.sh` on Ubuntu 24.04 x64 (container, no systemd): fresh install that downloaded and checked Node.js v24.24.0, ran `npm ci` and the build, started the background process and passed the health check; imported and ran Qwen2.5 0.5B through the installed server; re-run update that stopped the old process and kept data; install from a separate script copy that cloned the GitHub repository.
 
 **Not tested or not available here:**
 
+- The systemd part of `install.sh`, and installs on Ubuntu 22.04, 26.04 or arm64. The build environment is Ubuntu 24.04 x64 without systemd, so only the `--no-service` background path was run end to end. The script also handles the systemd service (unit file, `lightllm` user, enable and restart) and other supported Ubuntu versions/architectures, but those paths were not executed here.
 - Native desktop app / installers / Rust / Tauri — **not built**.
 - GPU offload, CUDA/Vulkan/Metal, integrated GPUs — no GPU exists in the test machine, so this path is implemented through llama.cpp options but **unverified**.
 - Disk-streaming mode on real hardware — the planner and tests cover it, but no model large enough to stream was downloaded and run here.
